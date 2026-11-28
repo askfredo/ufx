@@ -439,6 +439,18 @@ describe("UFX", function () {
       expect(await colchonDe(fondo)).to.be.greaterThan(fondoAntes); // el fondo gana la otra parte de la cuota
     });
 
+    it("un oráculo atrasado no permite acreditarse más de lo pagado (arbitraje de depósito)", async function () {
+      const { ufx, mercado, ana, beto, dar } = await loadFixture(abierto);
+      await mercado.fijarPrima(500); // el mercado está 5% más barato que lo que dice el oráculo
+      const anaAntes = num(await ufx.valorEnDolares(ana.address));
+      await dar(beto, 1000);
+      await ufx.connect(beto).deposit(e18(1000), beto.address);
+      expect(num(await ufx.valorEnDolares(beto.address))).to.be.at.most(1000 + 1e-6); // nunca más de lo que pagó
+      expect(num(await ufx.valorEnDolares(beto.address))).to.be.closeTo(1000, 0.01);
+      expect(num(await ufx.valorEnDolares(ana.address))).to.be.closeTo(anaAntes, 1e-4);
+      expect(num(await ufx.colchon())).to.be.greaterThan(1000); // la diferencia quedó en el colchón, no en Beto
+    });
+
     it("withdraw exacto avisa si el costo de ejecución no alcanza (usar redeem)", async function () {
       const { ufx, mercado, ana } = await loadFixture(abierto);
       await mercado.fijarComision(100);

@@ -38,4 +38,4 @@ yield-bearing stablecoins have paid below inflation in many years (2022: T-bills
 4. What breaks? Please try to poke holes in it.
 
 Code, tests, backtest and SKILL.md: https://github.com/askfredo/ufx
-Testnet (Base Sepolia): UFX `0x9074569EbF2615498F301caeEef3b9B5fe315D22` · UFXC `0x3E82DE38dA9b319E49BBd882567F135973B824d4` · test USD `0x57e83b61AC0B05E32e424C343f9c375375eD4897` (anyone can mint test USD with `regalar`) — https://sepolia.basescan.org/address/0x9074569EbF2615498F301caeEef3b9B5fe315D22
+Testnet (Base Sepolia): UFX `0xD711e707393dAfC09317A1E5B832Bf9ee8104c01` · UFXC `0x1290BADa4d42BBAa5983B8962a93Df08aAeD9B1e` · test USD `0x215D5b1C10dd5c0030224141d77e29B085FC4818` (anyone can mint test USD with `regalar`) — https://sepolia.basescan.org/address/0xD711e707393dAfC09317A1E5B832Bf9ee8104c01

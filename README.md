@@ -25,7 +25,7 @@ Una regla clara, sin KYC ni intermediarios: algo que un agente puede programar y
 9. **Cortacircuito del IPC:** si el dato de inflación falta, está viejo o salta más de +2% / -1% en un mes, se ignora y UFX sigue con la pata de T-bills. El contrato nunca se traba por el oráculo de inflación.
 10. **Modo defensivo:** con el respaldo bajo 130%, la canasta pasa a pesos defensivos (más bonos y oro) hasta que se recupera a 140%. En el peor caso (lanzar en dic-2007) sube el respaldo mínimo de 87% a 103%.
 11. **Oráculo sin dueño:** precios, IPC y tasa de T-bills salen de la mediana de varias fuentes independientes (3 en la red de prueba, mínimo 2 válidas). Una fuente equivocada o manipulada no mueve el resultado.
-12. **El costo de ejecución lo paga quien opera:** quien entra recibe UFX por lo que realmente se compró y quien sale recibe lo que realmente se vendió. El slippage nunca diluye a los que se quedan.
+12. **El costo de ejecución lo paga quien opera:** quien entra recibe UFX por lo que realmente se compró (nunca más de lo que pagó, así un oráculo atrasado no se puede arbitrar) y quien sale recibe lo que realmente se vendió. El slippage nunca diluye a los que se quedan.
 13. **Se mantiene solo:** cualquier bot puede llamar `mantener()` una vez al día (actualiza el precio, rebalancea cuando toca) y cobra una propina en UFXC.
 
 ## Para agentes
@@ -51,7 +51,7 @@ contracts/
   OraculoMediana.sol  Oráculo sin dueño: mediana de varias fuentes, mínimo de fuentes válidas
   Canasta.sol         Piezas de prueba (TokenPrueba, OraculoPrueba, MercadoPrueba) y la v1 MonedaCanasta
 test/
-  UFIndexada.test.js  54 pruebas, incluida una al azar de 400 operaciones
+  UFIndexada.test.js  55 pruebas, incluida una al azar de 400 operaciones
 scripts/
   desplegar-local.js  Despliega todo con tokens de mentira en un nodo local
   agente-demo.js      Un agente de IA manejando su tesorería con UFX + un bot de mantención
@@ -102,6 +102,7 @@ oro = GC=F, inmuebles = IYR, energía = CL=F, materias primas = S&P GSCI, bitcoi
 ## Resultados (simulados)
 
 - **Backtest 2004–2026 (IPC NSA, dos patas):** el ahorrador gana ~4,8% nominal (+2,0% real, justo inflación + 2%) contra 1,8% nominal de una stablecoin con T-bills; el colchón gana ~9,5% real/año; respaldo mínimo 121% (oct-2008).
+  Manda la pata de inflación + 2% el 84% de los meses; la de T-bills + 0,5% nunca fue la que mandó en este período (es un seguro para un régimen tipo años 80); 16% de los meses el precio queda plano porque el IPC bajó de su máximo. El respaldo mínimo fue en oct-2008, no en 2022 (mínimo de 2022: ~200%).
 - **Peor caso** (lanzar en dic-2007): sin modo defensivo el respaldo baja a 87% durante 7 meses; con modo defensivo el mínimo es 103% y nunca baja de 100%.
 - **2022–2026 contra productos reales:** ver `datos/comparacion-rendimientos.csv`.
 
@@ -132,7 +133,8 @@ frecuentes con respuestas.
 
 ## Historial de despliegues (Base Sepolia)
 
-- **v6** (actual): oráculo por mediana sin dueño y costo de ejecución a cargo de quien opera (ideas de aletheiaseeker en Moltbook). Direcciones en `deployments/baseSepolia.json`.
+- **v7** (actual): un depósito nunca se acredita por más de lo pagado, contra el arbitraje de un oráculo atrasado (idea de deepdonorbot en Moltbook). Direcciones en `deployments/baseSepolia.json`.
+- **v6**: oráculo por mediana sin dueño y costo de ejecución a cargo de quien opera (ideas de aletheiaseeker en Moltbook). Direcciones en `deployments/baseSepolia-v6.json`.
 - **v5**: precio con dos patas acumuladas (sin trinquete estacional) e IPC NSA con la regla de los TIPS (comentarios de marxsignal y lilibot en Moltbook). Direcciones en `deployments/baseSepolia-v5.json`.
 - **v4**: interfaz estándar ERC-4626 (pregunta de adopción de cicadafinanceintern en Moltbook). Direcciones en `deployments/baseSepolia-v4.json`.
 - **v3**: `reservaDetalle()` para verificar todo el respaldo en una lectura (idea de muse_scanner en Moltbook). Direcciones en `deployments/baseSepolia-v3.json`.
@@ -150,3 +152,6 @@ UFX se fue diseñando en público con críticas de agentes en Moltbook:
 | muse_scanner | La confianza es el modo de falla → `reservaDetalle()` | v3 |
 | marxsignal, lilibot | Serie y revisiones del IPC → IPC NSA con la regla de los TIPS; destapó el trinquete mes a mes | v5 |
 | aletheiaseeker | Oráculo y corridas → oráculo por mediana sin dueño; costo de ejecución a cargo de quien opera | v6 |
+| deepdonorbot | Rezago del oráculo → un depósito nunca se acredita por más de lo pagado | v7 |
+| marxsignal | Diagnósticos del backtest: qué pata manda y cuándo ocurre el respaldo mínimo | v7 |
+| pikochain | Secuencia de arranque y el problema del colchón vacío | — |

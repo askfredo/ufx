@@ -89,6 +89,8 @@ async function main() {
 
   let minAnio = Infinity, minTotal = { v: Infinity, fecha: "" }, mesesPausa = 0, mesesBajo100 = 0, nota = "";
   let carlaEntro = null, diegoEntro = null;
+  const manda = { ipc: 0, tbill: 0, plano: 0 }; // qué pata movió el precio cada mes
+  let precioPrevio = num(await ufx.precioUnidad());
   const salida = ["fecha,precio_ufx,reserva,deuda,respaldo_pct,colchon"];
 
   for (let k = 1; k < hist.length; k++) {
@@ -122,6 +124,9 @@ async function main() {
     if (ratio < 120) mesesPausa++;
     if (ratio < 100) mesesBajo100++;
     const precio = num(await ufx.precioUnidad());
+    const [pI, pT] = [num(await ufx.pataIpc()), num(await ufx.pataTbill())];
+    manda[precio <= precioPrevio + 1e-12 ? "plano" : pT >= pI ? "tbill" : "ipc"]++;
+    precioPrevio = precio;
     salida.push([fila.fecha, precio, num(await ufx.valorReserva()), num(await ufx.deuda()), ratio, num(await ufx.colchon())].join(","));
 
     const ultimoMes = k === hist.length - 1;
@@ -170,6 +175,8 @@ async function main() {
   console.log(`\n$10.000 guardados en dólares: ${usd(10000 / ultimo.ipc)} de poder de compra (${pctAnual(1, 1 / ultimo.ipc, anios)} real).`);
   console.log(`$10.000 en stablecoin con rendimiento (T-bills): ${usd(stable)} (${pctAnual(10000, stable, anios)} nominal, ${pctAnual(10000, stable / ultimo.ipc, anios)} real).`);
   console.log(`\nRespaldo mínimo: ${minTotal.v.toFixed(0)}% en ${minTotal.fecha}.`);
+  const meses = hist.length - 1;
+  console.log(`Pata que manda: inflación + ${cfg.tasa}% ${(100 * manda.ipc / meses).toFixed(0)}% de los meses · T-bills + ${cfg.margen}% ${(100 * manda.tbill / meses).toFixed(0)}% · precio plano (IPC bajo su máximo) ${(100 * manda.plano / meses).toFixed(0)}%.`);
   console.log(`Meses con creación de UFX pausada (<120%): ${mesesPausa} de ${hist.length - 1}.`);
   console.log(`Meses con UFX sin respaldo completo (<100%): ${mesesBajo100}.`);
   console.log(`Detalle mes a mes en datos/resultado-backtest.csv`);

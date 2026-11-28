@@ -48,6 +48,7 @@ contract MercadoPrueba {
     TokenPrueba public immutable dolar;
     address public immutable dueno;
     uint256 public comisionBps; // costo de ejecución simulado (100 = 1%)
+    uint256 public primaBps;    // simula un oráculo atrasado: el mercado entrega más unidades de las que el oráculo implica
 
     constructor(IOraculo o, TokenPrueba d) { oraculo = o; dolar = d; dueno = msg.sender; }
 
@@ -57,9 +58,15 @@ contract MercadoPrueba {
         comisionBps = bps;
     }
 
+    function fijarPrima(uint256 bps) external {
+        require(msg.sender == dueno, "solo dueno");
+        require(bps <= 2000, "prima > 20%");
+        primaBps = bps;
+    }
+
     function comprar(TokenPrueba activo, uint256 usd) external returns (uint256 cant) {
         dolar.transferFrom(msg.sender, address(this), usd);
-        cant = (usd * (10000 - comisionBps) * 1e18) / (10000 * oraculo.precio(address(activo)));
+        cant = (usd * (10000 - comisionBps + primaBps) * 1e18) / (10000 * oraculo.precio(address(activo)));
         activo.regalar(msg.sender, cant);
     }
 

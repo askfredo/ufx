@@ -657,14 +657,17 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         emit Rebalanceado(total);
     }
 
-    /// Compra la canasta con `usd` y devuelve el valor (al precio del oráculo) que realmente quedó en la reserva:
-    /// lo comprado más los restos de redondeo que quedan en caja.
+    /// Compra la canasta con `usd` y devuelve lo que se le acredita al depositante: por cada activo, el menor
+    /// entre su valor al precio del oráculo y lo que se pagó; más los restos de redondeo que quedan en caja.
     function _comprarCanasta(uint256 usd) internal returns (uint256 adquirido) {
         uint256 gastado = 0;
         for (uint256 i = 0; i < activos.length; i++) {
             uint256 monto = (usd * _peso(i)) / 10000;
             uint256 cant = mercado.comprar(activos[i], monto);
-            adquirido += (cant * oraculo.precio(address(activos[i]))) / 1e18;
+            uint256 valor = (cant * oraculo.precio(address(activos[i]))) / 1e18;
+            // nunca acreditar más de lo pagado: si el oráculo está atrasado y sobrevalora el activo,
+            // un depósito no puede quedarse con la diferencia a costa de los demás
+            adquirido += valor < monto ? valor : monto;
             gastado += monto;
         }
         adquirido += usd - gastado;

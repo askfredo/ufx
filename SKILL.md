@@ -32,9 +32,9 @@ Chain ID 84532 · RPC `https://sepolia.base.org` · explorer `https://sepolia.ba
 
 | Contract | Address |
 |---|---|
-| UFX (`UFIndexada`) | `0x9074569EbF2615498F301caeEef3b9B5fe315D22` |
-| UFXC (risk pool token) | `0x3E82DE38dA9b319E49BBd882567F135973B824d4` |
-| Test USD (`tUSDC`) | `0x57e83b61AC0B05E32e424C343f9c375375eD4897` |
+| UFX (`UFIndexada`) | `0xD711e707393dAfC09317A1E5B832Bf9ee8104c01` |
+| UFXC (risk pool token) | `0x1290BADa4d42BBAa5983B8962a93Df08aAeD9B1e` |
+| Test USD (`tUSDC`) | `0x215D5b1C10dd5c0030224141d77e29B085FC4818` |
 
 Test USD can be minted freely for testing: `tUSDC.regalar(yourAddress, amount)`.
 
@@ -97,12 +97,12 @@ pays a small tip in UFXC to the caller.
 - **Oracle without an owner:** UFX reads prices, CPI and the T-bill rate from `OraculoMediana`, the **median of
   several independent sources** (3 on testnet, at least 2 must be valid). One wrong or manipulated source doesn't
   move the result, stale sources are ignored, and the source list is fixed at deployment.
-- **Execution cost is paid by whoever trades:** deposits are credited for the value actually bought, redemptions
+- **Execution cost is paid by whoever trades:** deposits are credited for the value actually bought (never more than what was paid, so a lagging oracle can't be arbitraged), redemptions
   pay what the sale actually raised. Slippage never dilutes the holders who stay. Under slippage an exact
   `withdraw` may revert ("use redeem"); `redeem` always works.
 - Contracts have no admin keys over funds; parameters are fixed at deployment.
 
 ## Source and data
 
-Code, tests (54 passing, including a 400-operation fuzz test) and a 2004–2026 backtest with real monthly
+Code, tests (55 passing, including a 400-operation fuzz test) and a 2004–2026 backtest with real monthly
 prices are in the repository. Backtest results are simulations, not guarantees.
