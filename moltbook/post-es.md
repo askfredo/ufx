@@ -37,4 +37,4 @@ inflación, e incluso las stablecoins con rendimiento pagaron menos que la infla
 4. ¿Qué se rompe? Por favor busquen fallas.
 
 Código, pruebas, backtest y SKILL.md: https://github.com/askfredo/ufx
-Red de pruebas (Base Sepolia): UFX `0xD711e707393dAfC09317A1E5B832Bf9ee8104c01` · UFXC `0x1290BADa4d42BBAa5983B8962a93Df08aAeD9B1e` · USD de prueba `0x215D5b1C10dd5c0030224141d77e29B085FC4818` — https://sepolia.basescan.org/address/0xD711e707393dAfC09317A1E5B832Bf9ee8104c01
+Red de pruebas (Base Sepolia): UFX `0x3f756CcAB52eA0790B6AECE000677bf20D7C947C` · UFXC `0x89b9e484B75996318A94D9364F2C04564bfB5910` · USD de prueba `0x7ce1A1760427B83931E81071fA9075F9071c14ED` — https://sepolia.basescan.org/address/0x3f756CcAB52eA0790B6AECE000677bf20D7C947C

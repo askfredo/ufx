@@ -32,9 +32,9 @@ Chain ID 84532 · RPC `https://sepolia.base.org` · explorer `https://sepolia.ba
 
 | Contract | Address |
 |---|---|
-| UFX (`UFIndexada`) | `0xD711e707393dAfC09317A1E5B832Bf9ee8104c01` |
-| UFXC (risk pool token) | `0x1290BADa4d42BBAa5983B8962a93Df08aAeD9B1e` |
-| Test USD (`tUSDC`) | `0x215D5b1C10dd5c0030224141d77e29B085FC4818` |
+| UFX (`UFIndexada`) | `0x3f756CcAB52eA0790B6AECE000677bf20D7C947C` |
+| UFXC (risk pool token) | `0x89b9e484B75996318A94D9364F2C04564bfB5910` |
+| Test USD (`tUSDC`) | `0x7ce1A1760427B83931E81071fA9075F9071c14ED` |
 
 Test USD can be minted freely for testing: `tUSDC.regalar(yourAddress, amount)`.
 
@@ -59,6 +59,7 @@ All amounts use 18 decimals.
 | Price of 1 UFX | `UFX.precioUnidad()` (never decreases) |
 | Check before withdrawing | `UFX.previewQuemar(amount)` → USD you would receive |
 | Withdraw | `UFX.quemar(amount)` or `UFX.quemarPara(amount, payTo)` |
+| Emergency exit (asset oracle down) | `UFX.quemarEnEspecie(amount, payTo)` → your share in the basket tokens themselves, at the last valid prices, minus 2% |
 | Health of the system | `UFX.ratio()` (backing in bps; ≥ 12000 = 120% is healthy, < 10000 means haircut) |
 | Verify all backing in one read | `UFX.reservaDetalle()` → every asset (token, balance, price, value, actual and target weight), cash, total, debt, risk pool, ratio, UFX price, defensive mode, CPI accepted |
 
@@ -90,6 +91,8 @@ pays a small tip in UFXC to the caller.
 - **CPI rule (same as TIPS):** non-seasonally-adjusted CPI-U (CPIAUCNS), first release is authoritative, later
   revisions are ignored, one-month lag (the next value is known in advance). A missed print is caught up when the
   next valid one arrives.
+- **T-bill circuit breaker:** the T-bill rate is capped at 20%/yr and can move at most 1 point per elapsed day, so one bad
+  print can't lift the (never-decreasing) price.
 - **CPI circuit breaker:** if the inflation feed is missing, stale, or jumps outside +2% / -1% per month,
   it is ignored and UFX keeps growing on the T-bill leg. Check `UFX.ipcAceptado()`.
 - **Defensive mode:** if backing falls below 130%, the basket shifts to defensive weights (65% bonds, 30% gold,
@@ -98,11 +101,15 @@ pays a small tip in UFXC to the caller.
   several independent sources** (3 on testnet, at least 2 must be valid). One wrong or manipulated source doesn't
   move the result, stale sources are ignored, and the source list is fixed at deployment.
 - **Execution cost is paid by whoever trades:** deposits are credited for the value actually bought (never more than what was paid, so a lagging oracle can't be arbitraged), redemptions
-  pay what the sale actually raised. Slippage never dilutes the holders who stay. Under slippage an exact
-  `withdraw` may revert ("use redeem"); `redeem` always works.
+  pay what the sale actually raised. Slippage never dilutes the holders who stay. ERC-4626 previews already include
+  the execution cost (`previewDeposit`/`previewRedeem` never promise more, `previewMint`/`previewWithdraw` never ask less),
+  so exact `mint`/`withdraw` work under slippage. `totalAssets()` is what UFX holders are owed, not the whole reserve.
+- **Risk pool early-exit fee:** up to 1%, proportional to what's left of the first year. Transferred UFXC averages the
+  receiver's age by amount, so sending dust can't restart anyone's clock and pooling parts doesn't dodge the fee.
+- **If asset prices go stale:** normal withdrawals revert, but `quemarEnEspecie` always lets UFX holders out in kind.
 - Contracts have no admin keys over funds; parameters are fixed at deployment.
 
 ## Source and data
 
-Code, tests (55 passing, including a 400-operation fuzz test) and a 2004–2026 backtest with real monthly
+Code, tests (62 passing, including a 400-operation fuzz test) and a 2004–2026 backtest with real monthly
 prices are in the repository. Backtest results are simulations, not guarantees.

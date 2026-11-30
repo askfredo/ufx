@@ -52,9 +52,9 @@ contract ParteColchon is ERC20 {
         _burn(a, m);
     }
 
-    /// Al transferir, las partes llevan su antigüedad (para la multa de salida temprana).
+    /// Al transferir, las partes llevan su antigüedad (para la multa de salida temprana), promediada por partes.
     function _update(address from, address to, uint256 value) internal override {
-        if (from != address(0) && to != address(0)) ufx.registrarTransferenciaColchon(from, to);
+        if (from != address(0) && to != address(0)) ufx.registrarTransferenciaColchon(from, to, value);
         super._update(from, to, value);
     }
 }
@@ -86,6 +86,10 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
     uint256 public constant IPC_SUBIDA_MAX_MES_BPS = 200; // +2% por mes como máximo
     uint256 public constant IPC_BAJADA_MAX_MES_BPS = 100; // -1% por mes como máximo
     uint256 public constant SALIDA_DEFENSIVO_BPS = 1000;  // sale del modo defensivo 10 puntos sobre el umbral
+    uint256 public constant TBILL_MAX = 0.20e18;      // tasa de T-bills aceptada como máximo: 20% anual
+    uint256 public constant TBILL_PASO_DIA = 0.01e18; // y como máximo 1 punto de cambio por día transcurrido
+    uint256 public constant PRIMER_APORTE_MIN = 1e18; // el primer aporte a un colchón vacío es de al menos $1
+    uint256 public constant DESCUENTO_ESPECIE_BPS = 200; // salida en especie (oráculo caído): 2% queda en el colchón
 
     TokenPrueba public immutable dolar;
     MercadoPrueba public immutable mercado;
@@ -123,6 +127,7 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
     uint256 public pataTbill = 1e18;  // índice acumulado: T-bills + margen
     uint256 public tIpcCambio;   // cuándo cambió por última vez el IPC aceptado
     uint256 public tbillGuardado; // última tasa de T-bills válida
+    mapping(address => uint256) public ultimoPrecio; // último precio válido de cada activo (para salir en especie)
 
     event Acunado(address indexed quien, address indexed receptor, uint256 dolares, uint256 monedas);
     event Quemado(address indexed quien, address indexed receptor, uint256 monedas, uint256 dolares);
@@ -135,10 +140,12 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
     event UFXAbierta(uint256 colchon);
     event IPCIgnorado(uint256 ipcRecibido, bool sinDato); // el cortacircuito descartó el dato
     event ModoDefensivo(bool activo, uint256 ratio);
+    event QuemadoEnEspecie(address indexed quien, address indexed receptor, uint256 monedas, uint256 valorUsd);
 
     /// Antes de cualquier movimiento: guardar el precio de hoy y cobrar la comisión que toque.
     modifier alDia() {
         _actualizarPrecio();
+        _guardarPrecios();
         _cobrarComision();
         _;
     }
@@ -210,15 +217,40 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
     }
 
     /// Cuántas UFX recibirías hoy por `usd` (0 si la creación está pausada o en arranque).
-    function previewAcunar(uint256 usd) external view returns (uint256 monedas) {
+    function previewAcunar(uint256 usd) public view returns (uint256 monedas) {
         if (abiertoDesde == 0 || usd == 0) return 0;
-        monedas = (usd * 1e18) / precioUnidad();
+        monedas = (_neto(usd) * 1e18) / precioUnidad();
         uint256 d = ((totalSupply() + monedas) * precioUnidad()) / 1e18;
         if (((valorReserva() + usd) * 10000) / d < RATIO_MIN) return 0;
     }
 
-    /// Cuántos dólares recibirías hoy por quemar `cant` UFX (con descuento si la reserva no alcanza).
-    function previewQuemar(uint256 cant) public view returns (uint256 usd) {
+    /// Cuántos dólares recibirías hoy por quemar `cant` UFX (con descuento si la reserva no alcanza),
+    /// ya descontado el costo de ejecución del mercado: nunca más de lo que de verdad recibes.
+    function previewQuemar(uint256 cant) public view returns (uint256) {
+        return _neto(_bruto(cant));
+    }
+
+    /// Costo de ejecución que cobra el mercado (bps).
+    function costoEjecucionBps() public view returns (uint256) {
+        return mercado.comisionBps();
+    }
+
+    /// `usd` menos el costo de ejecución (con un margen de redondeo). Sin costo, queda igual.
+    function _neto(uint256 usd) internal view returns (uint256) {
+        uint256 k = costoEjecucionBps();
+        if (k == 0) return usd;
+        usd = (usd * (10000 - k)) / 10000;
+        return usd > POLVO_RETIRO ? usd - POLVO_RETIRO : 0;
+    }
+
+    /// Cuánto hay que mover antes del costo de ejecución para que lleguen `usd` netos.
+    function _bruto4626(uint256 usd) internal view returns (uint256) {
+        uint256 k = costoEjecucionBps();
+        return k == 0 ? usd : Math.mulDiv(usd + POLVO_RETIRO, 10000, 10000 - k, Math.Rounding.Ceil);
+    }
+
+    /// Dólares que corresponden a `cant` UFX antes del costo de ejecución.
+    function _bruto(uint256 cant) internal view returns (uint256 usd) {
         uint256 s = totalSupply();
         if (cant == 0 || s == 0) return 0;
         uint256 r = valorReserva();
@@ -231,6 +263,17 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         total = dolar.balanceOf(address(this));
         for (uint256 i = 0; i < activos.length; i++) {
             total += (activos[i].balanceOf(address(this)) * oraculo.precio(address(activos[i]))) / 1e18;
+        }
+    }
+
+    /// Valor de la reserva con el precio del oráculo o, si un activo no tiene precio válido, con el último que tuvo.
+    /// Devuelve también si faltó algún precio.
+    function valorReservaUltimo() public view returns (uint256 total, bool faltaPrecio) {
+        total = dolar.balanceOf(address(this));
+        for (uint256 i = 0; i < activos.length; i++) {
+            (bool ok, uint256 p) = _leer(address(activos[i]));
+            if (!ok) (faltaPrecio, p) = (true, ultimoPrecio[address(activos[i])]);
+            total += (activos[i].balanceOf(address(this)) * p) / 1e18;
         }
     }
 
@@ -337,6 +380,29 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         usd = _quemar(msg.sender, cant, receptor, 0);
     }
 
+    /// Salida de emergencia: si el oráculo de algún activo está caído, no se puede vender la canasta a un precio
+    /// confiable. Entonces se entrega tu parte EN ESPECIE (los tokens de cada activo y la caja), valorada al último
+    /// precio válido, con un 2% de descuento que queda en el colchón. Solo funciona mientras falte algún precio.
+    function quemarEnEspecie(uint256 cant, address receptor) external nonReentrant returns (uint256 valor) {
+        _actualizarPrecio(); // el precio de UFX no depende de los activos
+        require(cant > 0 && cant <= balanceOf(msg.sender), "cantidad invalida");
+        (uint256 r, bool faltaPrecio) = valorReservaUltimo();
+        require(faltaPrecio, "hay precios: usa quemar");
+        require(r > 0, "reserva vacia");
+        uint256 s = totalSupply();
+        valor = (cant * precioGuardado) / 1e18;
+        if (r < (s * precioGuardado) / 1e18) valor = (r * cant) / s; // descuento parejo si no alcanza
+        valor -= (valor * DESCUENTO_ESPECIE_BPS) / 10000;
+        _burn(msg.sender, cant);
+        for (uint256 i = 0; i < activos.length; i++) {
+            uint256 m = (activos[i].balanceOf(address(this)) * valor) / r;
+            if (m > 0) IERC20(address(activos[i])).safeTransfer(receptor, m);
+        }
+        uint256 caja = (dolar.balanceOf(address(this)) * valor) / r;
+        if (caja > 0) IERC20(address(dolar)).safeTransfer(receptor, caja);
+        emit QuemadoEnEspecie(msg.sender, receptor, cant, valor);
+    }
+
     /// Recibe `usd`, compra la canasta y crea UFX por el valor que REALMENTE se compró: el costo de ejecución
     /// (slippage) lo paga quien entra, no los que ya estaban. Con `exactas` > 0 crea exactamente esas UFX
     /// (si la compra rindió lo suficiente).
@@ -362,7 +428,7 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
     function _quemar(address dueno, uint256 cant, address receptor, uint256 usdExacto) internal returns (uint256 usd) {
         require(cant > 0 && cant <= balanceOf(dueno), "cantidad invalida");
         if (msg.sender != dueno) _spendAllowance(dueno, msg.sender, cant);
-        usd = previewQuemar(cant);
+        usd = _bruto(cant);
         _burn(dueno, cant);
         usd = _venderCanasta(usd);
         if (usdExacto > 0) {
@@ -406,11 +472,11 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         return r > d ? (r - d) / (RATIO_MIN - 10000) : 0;
     }
 
+    /// Ya descuenta el costo de ejecución: lo recibido nunca es menos que esto (en el mismo bloque).
     function previewDeposit(uint256 assets) external view returns (uint256) {
-        return convertToShares(assets);
+        return convertToShares(_neto(assets));
     }
 
-    /// `previewDeposit` no puede saber el costo de ejecución: lo recibido puede ser un poco menor.
     function deposit(uint256 assets, address receiver) external nonReentrant alDia returns (uint256 shares) {
         shares = _acunar(assets, 0, receiver);
     }
@@ -419,8 +485,9 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         return convertToShares(maxDeposit(receiver));
     }
 
+    /// Incluye el costo de ejecución: con eso alcanza para comprar `shares` UFX (lo que sobre queda en el colchón).
     function previewMint(uint256 shares) public view returns (uint256) {
-        return Math.mulDiv(shares, precioUnidad(), 1e18, Math.Rounding.Ceil);
+        return _bruto4626(Math.mulDiv(shares, precioUnidad(), 1e18, Math.Rounding.Ceil));
     }
 
     function mint(uint256 shares, address receiver) external nonReentrant alDia returns (uint256 assets) {
@@ -430,14 +497,15 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
 
     function maxWithdraw(address owner_) external view returns (uint256) {
         uint256 v = previewQuemar(balanceOf(owner_));
-        return v > POLVO_RETIRO ? v - POLVO_RETIRO : 0;
+        return v > 2 * POLVO_RETIRO ? v - 2 * POLVO_RETIRO : 0;
     }
 
-    /// UFX que hay que quemar para recibir exactamente `assets` (con descuento si la reserva no alcanza).
+    /// UFX que hay que quemar para recibir exactamente `assets` (con descuento si la reserva no alcanza,
+    /// e incluyendo el costo de ejecución).
     function previewWithdraw(uint256 assets) public view returns (uint256) {
         uint256 sup = totalSupply();
         uint256 r = valorReserva();
-        uint256 conPolvo = assets + POLVO_RETIRO;
+        uint256 conPolvo = costoEjecucionBps() == 0 ? assets + POLVO_RETIRO : _bruto4626(assets);
         if (sup > 0 && r < deuda()) {
             require(r > 0, "reserva vacia");
             return Math.mulDiv(conPolvo, sup, r, Math.Rounding.Ceil);
@@ -473,10 +541,12 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         uint256 total = partesColchonTotal();
         uint256 c = colchon();
         require(total == 0 || c > 0, "colchon agotado");
-        desdeColchon[msg.sender] = block.timestamp;
+        require(total > 0 || usd >= PRIMER_APORTE_MIN, "primer aporte minimo $1"); // evita inflar el precio de 1 parte
         IERC20(address(dolar)).safeTransferFrom(msg.sender, address(this), usd);
         uint256 adquirido = _comprarCanasta(usd);
         nuevas = total == 0 ? (adquirido * netoBps) / 10000 : (adquirido * netoBps * total) / (10000 * c);
+        require(nuevas > 0, "aporte muy chico: 0 partes");
+        _promediarAntiguedad(msg.sender, block.timestamp, nuevas);
         partes.acunar(msg.sender, nuevas);
         emit ColchonAportado(msg.sender, usd, nuevas);
         if (abiertoDesde == 0 && colchon() >= metaArranque) {
@@ -491,8 +561,10 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         if (cant == type(uint256).max) cant = partes.balanceOf(msg.sender);
         require(cant > 0 && cant <= partes.balanceOf(msg.sender), "partes invalidas");
         usd = (colchon() * cant) / partesColchonTotal();
-        if (block.timestamp < desdeColchon[msg.sender] + DURACION_ANIO) {
-            usd -= (usd * multaSalidaBps) / 10000; // queda para los que se quedan
+        uint256 hasta = desdeColchon[msg.sender] + DURACION_ANIO;
+        if (block.timestamp < hasta) {
+            // multa proporcional a lo que falta del año (1% el primer día, 0 al año); queda para los que se quedan
+            usd -= (usd * multaSalidaBps * (hasta - block.timestamp)) / (10000 * DURACION_ANIO);
         }
         partes.quemar(msg.sender, cant);
         usd = _venderCanasta(usd);
@@ -501,10 +573,24 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         emit ColchonRetirado(msg.sender, cant, usd);
     }
 
-    /// Llamado por el token UFXC: quien recibe partes hereda la antigüedad más reciente.
-    function registrarTransferenciaColchon(address from, address to) external {
+    /// Llamado por el token UFXC antes de mover `value` partes: la antigüedad de quien recibe pasa a ser el
+    /// promedio ponderado por partes. Como la multa es lineal en el tiempo que falta, promediar no cambia la multa
+    /// total: no se esquiva pasando partes, y mandar 1 wei no le reinicia el reloj a nadie.
+    function registrarTransferenciaColchon(address from, address to, uint256 value) external {
         require(msg.sender == address(partes), "solo UFXC");
-        if (desdeColchon[from] > desdeColchon[to]) desdeColchon[to] = desdeColchon[from];
+        _promediarAntiguedad(to, desdeColchon[from], value);
+    }
+
+    function _promediarAntiguedad(address a, uint256 desde, uint256 cant) internal {
+        uint256 piso = block.timestamp > DURACION_ANIO ? block.timestamp - DURACION_ANIO : 0;
+        if (desde < piso) desde = piso; // pasado el año la multa ya es 0: más antigüedad no cuenta
+        uint256 b = partes.balanceOf(a);
+        if (b == 0) {
+            desdeColchon[a] = desde;
+            return;
+        }
+        uint256 actual = desdeColchon[a] < piso ? piso : desdeColchon[a];
+        desdeColchon[a] = (actual * b + desde * cant) / (b + cant);
     }
 
     /// Solo el fundador puede pasar su comisión a otra dirección. No da ningún otro poder.
@@ -556,6 +642,25 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
         return ipc <= ipcGuardado + subida && ipc + bajada >= ipcGuardado;
     }
 
+    /// Cortacircuito de T-bills: como mucho 20% anual y como mucho 1 punto de cambio por día transcurrido.
+    /// Un dato loco (p. ej. 5000%) no puede subir el precio de golpe, y el precio nunca baja después.
+    function _tbillAcotado(uint256 t) internal view returns (uint256) {
+        if (t > TBILL_MAX) t = TBILL_MAX;
+        if (tGuardado == 0) return t;
+        uint256 paso = (TBILL_PASO_DIA * (block.timestamp - tGuardado)) / 1 days;
+        if (t > tbillGuardado + paso) return tbillGuardado + paso;
+        if (t + paso < tbillGuardado) return tbillGuardado - paso;
+        return t;
+    }
+
+    /// Guarda el último precio válido de cada activo (para la salida en especie si el oráculo se cae).
+    function _guardarPrecios() internal {
+        for (uint256 i = 0; i < activos.length; i++) {
+            (bool ok, uint256 p) = _leer(address(activos[i]));
+            if (ok && ultimoPrecio[address(activos[i])] != p) ultimoPrecio[address(activos[i])] = p;
+        }
+    }
+
     struct Calculo {
         uint256 precio;
         uint256 ipcUsado;
@@ -569,7 +674,7 @@ contract UFIndexada is ERC20, ReentrancyGuard, IERC4626 {
     function _calcular() internal view returns (Calculo memory c) {
         (bool hayIpc, uint256 ipc) = _leer(IPC);
         (bool hayTbill, uint256 tbill) = _leer(TBILL);
-        c.tbillUsado = hayTbill ? tbill : tbillGuardado;
+        c.tbillUsado = hayTbill ? _tbillAcotado(tbill) : tbillGuardado;
         if (tGuardado == 0) {
             require(hayIpc, "sin IPC inicial");
             return Calculo(precioGuardado, ipc, c.tbillUsado, true, pataIpc, pataTbill);

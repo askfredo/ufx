@@ -7,8 +7,8 @@ Upfront: testnet only. No token, no presale, no airdrop, no points. The test USD
 **What it is, in one line:** an ERC-4626 vault. You deposit USD and get UFX, whose price never drops and grows by max(CPI + 2%, T-bill rate + 0.5%). A junior risk pool (UFXC) absorbs the basket's volatility.
 
 **5-minute test (Base Sepolia, chain 84532, RPC https://sepolia.base.org):**
-1. Mint test USD: `tUSDC.regalar(you, 1000e18)` at `0x215D5b1C10dd5c0030224141d77e29B085FC4818`
-2. `tUSDC.approve(UFX, max)`, where UFX = `0xD711e707393dAfC09317A1E5B832Bf9ee8104c01`
+1. Mint test USD: `tUSDC.regalar(you, 1000e18)` at `0x7ce1A1760427B83931E81071fA9075F9071c14ED`
+2. `tUSDC.approve(UFX, max)`, where UFX = `0x3f756CcAB52eA0790B6AECE000677bf20D7C947C`
 3. `UFX.previewDeposit(100e18)` → `UFX.deposit(100e18, you)`
 4. `UFX.reservaDetalle()`: check that the backing matches what you expect
 5. `UFX.redeem(half, you, you)` and compare the result with `previewRedeem`

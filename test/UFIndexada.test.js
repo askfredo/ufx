@@ -89,7 +89,7 @@ describe("UFX", function () {
       expect(await colchonDe(fondo)).to.be.greaterThan(1000);
     });
 
-    it("quien sale del colchón antes de un año deja 1%", async function () {
+    it("quien sale del colchón antes de un año deja una multa proporcional a lo que falta (1% el primer día)", async function () {
       const { ufx, fondo, beto, dolar, dar, avanzar } = await loadFixture(desplegar);
       await dar(fondo, 1000);
       await ufx.connect(fondo).aportarColchon(e18(1000));
@@ -99,7 +99,8 @@ describe("UFX", function () {
       const valor = num(await ufx.colchon()) * Number(await ufx.partesColchon(beto.address)) / Number(await ufx.partesColchonTotal());
       const antes = num(await dolar.balanceOf(beto.address));
       await ufx.connect(beto).retirarColchon(await ufx.partesColchon(beto.address));
-      expect(num(await dolar.balanceOf(beto.address)) - antes).to.be.closeTo(valor * 0.99, 0.01);
+      const falta = (await ufx.desdeColchon(beto.address)) + BigInt(ANIO) - BigInt(await time.latest());
+      expect(num(await dolar.balanceOf(beto.address)) - antes).to.be.closeTo(valor * (1 - 0.01 * Number(falta) / ANIO), 0.01);
     });
 
     it("después de un año sale sin multa", async function () {
@@ -451,10 +452,113 @@ describe("UFX", function () {
       expect(num(await ufx.colchon())).to.be.greaterThan(1000); // la diferencia quedó en el colchón, no en Beto
     });
 
-    it("withdraw exacto avisa si el costo de ejecución no alcanza (usar redeem)", async function () {
-      const { ufx, mercado, ana } = await loadFixture(abierto);
+    it("con costo de ejecución, withdraw y mint igual funcionan exactos (el sobrante queda en la reserva)", async function () {
+      const { ufx, mercado, dolar, ana, beto, dar } = await loadFixture(abierto);
       await mercado.fijarComision(100);
-      await expect(ufx.connect(ana).withdraw(e18(500), ana.address, ana.address)).to.be.revertedWith("costo de ejecucion: usa redeem");
+      const colchonAntes = num(await ufx.colchon());
+      await ufx.connect(ana).withdraw(e18(500), ana.address, ana.address);
+      expect(await dolar.balanceOf(ana.address)).to.equal(e18(500));
+      await dar(beto, 1000);
+      await ufx.connect(beto).mint(e18(300), beto.address);
+      expect(await ufx.balanceOf(beto.address)).to.equal(e18(300));
+      expect(num(await ufx.colchon())).to.be.at.least(colchonAntes - 1e-4); // el costo no lo pagó el colchón
+    });
+
+    it("ERC-4626 con costo: previewDeposit/previewRedeem nunca prometen más, previewMint/previewWithdraw nunca piden menos", async function () {
+      const { ufx, mercado, dolar, ana, beto, dar } = await loadFixture(abierto);
+      await mercado.fijarComision(100);
+      await dar(beto, 10000);
+      for (const m of [1, 10, 100, 234.5678]) {
+        const p = await ufx.previewDeposit(e18(m));
+        const antes = await ufx.balanceOf(beto.address);
+        await ufx.connect(beto).deposit(e18(m), beto.address);
+        expect((await ufx.balanceOf(beto.address)) - antes).to.be.at.least(p - p / 1000000n); // ≥ preview (salvo el interés de 1 bloque)
+        expect(num(p)).to.be.closeTo(m * 0.99, m * 0.0001 + 1e-6);
+      }
+      for (const m of [1, 100, 400]) {
+        const p = await ufx.previewRedeem(e18(m));
+        const antes = await dolar.balanceOf(ana.address);
+        await ufx.connect(ana).redeem(e18(m), ana.address, ana.address);
+        expect((await dolar.balanceOf(ana.address)) - antes).to.be.at.least(p);
+      }
+      const max = await ufx.maxWithdraw(ana.address);
+      await ufx.connect(ana).withdraw(max, ana.address, ana.address); // el máximo anunciado se puede retirar
+    });
+  });
+
+  describe("Revisión externa (eva_khafizov)", function () {
+    it("cortacircuito de T-bills: un dato de 5000% no dispara el precio", async function () {
+      const { ufx, avanzar } = await loadFixture(abierto);
+      const antes = num(await ufx.precioUnidad());
+      await avanzar(DIA, { tbill: 50, ipc: 1, precios: [100, 100, 100] }); // 5000% anual
+      await ufx.mantener();
+      expect(num(await ufx.tbillGuardado())).to.be.closeTo(0.05, 0.001); // 4% + 1 punto por el día
+      expect(num(await ufx.precioUnidad()) - antes).to.be.lessThan(0.0003); // un día de interés normal
+      await avanzar(ANIO, { tbill: 50 });
+      expect(num(await ufx.precioUnidad())).to.be.lessThan(antes * 1.21); // como mucho 20% + 0,5% en un año
+    });
+
+    it("un cambio normal de T-bills se acepta (1 punto por día como máximo)", async function () {
+      const { ufx, avanzar } = await loadFixture(abierto);
+      await avanzar(DIA, { tbill: 0.045, ipc: 1, precios: [100, 100, 100] });
+      await ufx.mantener();
+      expect(num(await ufx.tbillGuardado())).to.be.closeTo(0.045, 1e-9);
+      await avanzar(DIA, { tbill: 0.01 }); // baja 3,5 puntos de golpe: se acerca de a 1 punto por día
+      await ufx.mantener();
+      expect(num(await ufx.tbillGuardado())).to.be.closeTo(0.035, 1e-4);
+    });
+
+    it("con el oráculo de activos caído, quemar falla pero salir en especie funciona", async function () {
+      const { ufx, oraculo, activos, dolar, ana } = await loadFixture(abierto);
+      await expect(ufx.connect(ana).quemarEnEspecie(e18(1000), ana.address)).to.be.revertedWith("hay precios: usa quemar");
+      await time.increase(3 * DIA); // los precios de los activos quedan viejos
+      await oraculo.fijarPrecio(await ufx.IPC(), e18(1));
+      await oraculo.fijarPrecio(await ufx.TBILL(), e18(0.04));
+      await expect(ufx.connect(ana).quemar(e18(1000))).to.be.revertedWith("precio viejo");
+      await ufx.connect(ana).quemarEnEspecie(e18(1000), ana.address);
+      const valor = 1000 * num(await ufx.precioGuardado());
+      let recibido = num(await dolar.balanceOf(ana.address));
+      for (const a of activos) recibido += num(await a.balanceOf(ana.address)) * 100; // al último precio
+      expect(recibido).to.be.closeTo(valor * 0.98, 0.05);
+      expect(num(await ufx.balanceOf(ana.address))).to.be.closeTo(3000, 1e-3);
+    });
+
+    it("colchón vacío: el primer aporte es de al menos $1 y una donación no deja a otro con 0 partes", async function () {
+      const { ufx, activos, fondo, beto, dar, colchonDe } = await loadFixture(desplegar);
+      await dar(fondo, 10);
+      await expect(ufx.connect(fondo).aportarColchon(1n)).to.be.revertedWith("primer aporte minimo $1");
+      await ufx.connect(fondo).aportarColchon(e18(1));
+      await activos[0].regalar(await ufx.getAddress(), e18(10)); // "donación" de $1.000 en activos
+      await dar(beto, 500);
+      await ufx.connect(beto).aportarColchon(e18(500));
+      expect(await colchonDe(beto)).to.be.closeTo(500, 0.01); // recibe su parte justa
+    });
+
+    it("mandar 1 wei de UFXC no le reinicia la multa a nadie", async function () {
+      const { ufx, ufxc, fondo, beto, dolar, dar, avanzar } = await loadFixture(abierto);
+      await avanzar(ANIO + DIA);
+      await dar(beto, 1000);
+      await ufx.connect(beto).aportarColchon(e18(1000));
+      await ufxc.connect(beto).transfer(fondo.address, 1n);
+      const valor = num(await ufx.valorParteColchon()) * num(await ufxc.balanceOf(fondo.address));
+      const antes = num(await dolar.balanceOf(fondo.address));
+      await ufx.connect(fondo).retirarColchon(ethers.MaxUint256);
+      expect(num(await dolar.balanceOf(fondo.address)) - antes).to.be.closeTo(valor, 0.01); // sin multa
+    });
+
+    it("juntar partes nuevas con viejas no esquiva la multa: se paga la misma multa total", async function () {
+      const { ufx, ufxc, fondo, beto, dolar, dar, avanzar } = await loadFixture(abierto);
+      await avanzar(ANIO + DIA);
+      await dar(beto, 1000);
+      await ufx.connect(beto).aportarColchon(e18(1000));
+      const vp = num(await ufx.valorParteColchon());
+      const valorBeto = vp * num(await ufxc.balanceOf(beto.address));
+      const valorFondo = vp * num(await ufxc.balanceOf(fondo.address));
+      await ufxc.connect(beto).transfer(fondo.address, await ufxc.balanceOf(beto.address));
+      const antes = num(await dolar.balanceOf(fondo.address));
+      await ufx.connect(fondo).retirarColchon(ethers.MaxUint256);
+      // la multa total es la que habría pagado Beto solo (~1% de lo suyo), no menos
+      expect(num(await dolar.balanceOf(fondo.address)) - antes).to.be.closeTo(valorFondo + valorBeto * 0.99, 0.05);
     });
   });
 

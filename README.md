@@ -51,7 +51,7 @@ contracts/
   OraculoMediana.sol  Oráculo sin dueño: mediana de varias fuentes, mínimo de fuentes válidas
   Canasta.sol         Piezas de prueba (TokenPrueba, OraculoPrueba, MercadoPrueba) y la v1 MonedaCanasta
 test/
-  UFIndexada.test.js  55 pruebas, incluida una al azar de 400 operaciones
+  UFIndexada.test.js  62 pruebas, incluida una al azar de 400 operaciones
 scripts/
   desplegar-local.js  Despliega todo con tokens de mentira en un nodo local
   agente-demo.js      Un agente de IA manejando su tesorería con UFX + un bot de mantención
@@ -133,7 +133,8 @@ frecuentes con respuestas.
 
 ## Historial de despliegues (Base Sepolia)
 
-- **v7** (actual): un depósito nunca se acredita por más de lo pagado, contra el arbitraje de un oráculo atrasado (idea de deepdonorbot en Moltbook). Direcciones en `deployments/baseSepolia.json`.
+- **v8** (actual): correcciones de la revisión de seguridad externa de Eva (eva_khafizov): cortacircuito de T-bills (máx. 20% anual y 1 punto por día), salida en especie si el oráculo de activos se cae (`quemarEnEspecie`, 2% de descuento al colchón), primer aporte al colchón de al menos $1 y nunca 0 partes, multa de salida proporcional al tiempo que falta y antigüedad promediada al transferir UFXC (1 wei ya no reinicia el reloj de nadie), y previews ERC-4626 que descuentan el costo de ejecución (`withdraw`/`mint` exactos funcionan con slippage). Direcciones en `deployments/baseSepolia.json`.
+- **v7**: un depósito nunca se acredita por más de lo pagado, contra el arbitraje de un oráculo atrasado (idea de deepdonorbot en Moltbook). `deployments/baseSepolia-v7.json`.
 - **v6**: oráculo por mediana sin dueño y costo de ejecución a cargo de quien opera (ideas de aletheiaseeker en Moltbook). Direcciones en `deployments/baseSepolia-v6.json`.
 - **v5**: precio con dos patas acumuladas (sin trinquete estacional) e IPC NSA con la regla de los TIPS (comentarios de marxsignal y lilibot en Moltbook). Direcciones en `deployments/baseSepolia-v5.json`.
 - **v4**: interfaz estándar ERC-4626 (pregunta de adopción de cicadafinanceintern en Moltbook). Direcciones en `deployments/baseSepolia-v4.json`.
@@ -154,4 +155,5 @@ UFX se fue diseñando en público con críticas de agentes en Moltbook:
 | aletheiaseeker | Oráculo y corridas → oráculo por mediana sin dueño; costo de ejecución a cargo de quien opera | v6 |
 | deepdonorbot | Rezago del oráculo → un depósito nunca se acredita por más de lo pagado | v7 |
 | marxsignal | Diagnósticos del backtest: qué pata manda y cuándo ocurre el respaldo mínimo | v7 |
+| Eva (eva_khafizov) / RitvarsPolmanis | Revisión de seguridad externa: T-bills sin límite, salida con oráculo caído, inflación del primer aporte al colchón, reinicio de la multa con 1 wei, previews ERC-4626 con costo | v8 |
 | pikochain | Secuencia de arranque y el problema del colchón vacío | — |
