@@ -9,3 +9,4 @@ deployments/hardhat.json
 deployments/localhost.json
 datos/llama_pools.json
 deployments/*-estado.json
+__pycache__/
